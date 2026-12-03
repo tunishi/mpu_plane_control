@@ -18,16 +18,28 @@ hâlâ dursun, ham veriyi izlemek/başka oyunlarla denemek için işe yarar.)
 
 ## Hızlı başlangıç
 
-Masaüstündeki iki `.bat` dosyası her şeyi tek tıkla başlatır:
+Ön koşul: `flightgear/Protocol/mpu-input.xml` dosyası FlightGear'ın
+`$FG_ROOT/Protocol/` klasörüne kopyalanmış olmalı (bkz. [FlightGear tarafı](#flightgear-tarafı)).
 
-1. **`start_flightgear.bat`** — Cessna 172P'yi LFMD'den 15nm uzakta, 5000ft,
-   100kt, motor çalışır ve öğlen vakti (climb config, flaps/gaz doğru
-   ayarlı) başlatır. UDP generic protocol dinleyicisi otomatik açılır.
+Repo kökündeki `.bat` dosyaları her şeyi tek tıkla başlatır:
+
+1. FlightGear'ı başlat — iki seçenek var:
+   - **`start_flightgear.bat`** — Cessna 172P'yi LFMD'den 15nm uzakta, 5000ft,
+     100kt, motor çalışır ve öğlen vakti (climb config, flaps/gaz doğru
+     ayarlı) başlatır.
+   - **`start_a320.bat`** — A320 (`A320-200-CFM`) ile LFMD'de, öğlen vakti,
+     `start-up-on-start` açık olarak başlatır.
+
+   İkisinde de UDP generic protocol dinleyicisi (port 5501) ve teşhis için
+   telnet (port 5500) otomatik açılır.
 2. Motor tam güce çıkana kadar (~20 saniye) **hiçbir şeye dokunma** —
    kartı da hareket ettirme.
-3. **`start_bridge.bat`** — MPU verisini okuyup FlightGear'a gönderir.
+3. **`start_bridge.bat`** — `pc_bridge/openocd_bridge.py`'yi çalıştırır:
+   MPU verisini ST-Link üzerinden kartın RAM'inden okuyup FlightGear'a
+   gönderir (bkz. [ST-Link ile RAM okuma](#4-st-link-ile-ram-okuma-usb-seri-gerekmez)).
    Başlarken kartı otomatik sıfırlar (recenter), elle `c` basmana gerek
-   yok.
+   yok. USB seri ile çalışmak istersen bunun yerine 3. bölümdeki
+   `fg_udp_bridge.py`'yi kullan.
 4. FlightGear penceresinin **3D görünümüne fare ile tıklama** — kokpitteki
    objelerle istemeden etkileşime girip kumandaları kilitleyebiliyor.
    Pencereler arasında geçiş için görev çubuğunu kullan.
@@ -91,11 +103,41 @@ Yön ters çalışıyorsa `fg_udp_bridge.py` içindeki `ROLL_SIGN` /
 `PITCH_SIGN` / `YAW_SIGN` değerlerini `1.0` / `-1.0` arasında değiştir
 (şu an roll ve pitch ters bulunduğu için `-1.0`, yaw da `-1.0`).
 
+## 4) ST-Link ile RAM okuma (USB seri gerekmez)
+
+Bu yöntemde karttan sadece ST-Link/V2 bağlantısı (SWDIO, SWCLK, GND, 3V3)
+kullanılır; USB seri bağlantısına gerek yoktur.
+
+- Firmware, filtrelenmiş açıları RAM'deki `volatile float g_roll, g_pitch,
+  g_yaw` değişkenlerine yazar ve `g_recenter_req` bayrağını okur.
+- `openocd_bridge.py`, bu sembollerin adreslerini derlenmiş ELF dosyasından
+  `arm-none-eabi-nm` ile bulur; adresleri koda gömülü değildir, firmware
+  yeniden derlenince kendiliğinden güncellenir.
+- OpenOCD'yi (`interface/stlink.cfg`, `target/stm32f4x.cfg`, SWD) arka planda
+  başlatır, telnet portu (4444) üzerinden `mdw` ile üç değeri tek okumada çeker,
+  normalize edip UDP ile FlightGear'a gönderir.
+- Recenter için `g_recenter_req` adresine `mwb` ile `1` yazar; script her
+  açılışta bunu bir kez otomatik yapar, sonrasında konsola `c` + Enter.
+
+OpenOCD ve `arm-none-eabi-nm`, PlatformIO'nun kendi paketlerinden
+(`~/.platformio/packages/`) kullanılır; ayrıca kurulum gerekmez. ELF dosyası
+ST-Link ortamının derleme çıktısından okunduğu için firmware'i bu ortamla
+derleyip yüklemiş olmak gerekir:
+
+```powershell
+cd firmware
+pio run -e blackpill_f411ce_stlink -t upload
+cd ..\pc_bridge
+python openocd_bridge.py        # ya da kökteki start_bridge.bat
+```
+
 ## FlightGear tarafı
 
-`start_flightgear.bat` içindeki `--generic=socket,in,45,,5501,udp,mpu-input`
-bayrağı, `$FG_ROOT/Protocol/mpu-input.xml` dosyasını yükler (bu proje
-tarafından oraya eklendi). Bu dosya UDP'den gelen `aileron,elevator,rudder`
+`.bat` dosyalarındaki `--generic=socket,in,45,,5501,udp,mpu-input`
+bayrağı, `$FG_ROOT/Protocol/mpu-input.xml` dosyasını yükler. Dosya bu
+repoda `flightgear/Protocol/mpu-input.xml` olarak duruyor; FlightGear
+kurulumunun `Protocol/` klasörüne kopyalaman gerekir (FlightGear 2024.1'de
+`fgdata` klasörünün altındaki `Protocol/`). Bu dosya UDP'den gelen `aileron,elevator,rudder`
 (virgülle ayrılmış, -1..1 aralığında float) satırlarını doğrudan
 `/controls/flight/aileron`, `elevator`, `rudder` property'lerine yazar.
 
